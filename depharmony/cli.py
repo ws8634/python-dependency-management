@@ -6,14 +6,15 @@ from pathlib import Path
 import click
 
 from depharmony.checker import check_consistency
-from depharmony.errors import ConfigError, ExitCode, LockFileNotFoundError
+from depharmony.errors import ConfigError, ExitCode, LockFileNotFoundError, ToolNotFoundError
+from depharmony.tools import check_all_tools_available
 
 
 EPILOG = """\
 Exit codes:
   0   All three tracks have consistent direct dependencies at normalized package name level
   1   Configuration or parsing errors (e.g., invalid lock file format), or inconsistency detected
-  2   Required tools (pipenv or poetry) not found, or other runtime errors
+  2   Required tools (pipenv or poetry) not found in PATH, or other runtime errors
 """
 
 
@@ -69,10 +70,22 @@ def check(
 
     Verifies that requirements.txt, Pipenv, and Poetry have consistent
     direct dependencies after normalizing package names.
+
+    Before performing any parsing or comparison, this command checks that
+    both 'pipenv' and 'poetry' executables are available in the system PATH.
+    If either tool is missing, the command exits with code 2.
     """
     exit_code = ExitCode.RUNTIME_ERROR
 
     try:
+        all_available, missing_tools = check_all_tools_available()
+        if not all_available:
+            tools_str = ", ".join(f"'{t}'" for t in missing_tools)
+            raise ToolNotFoundError(
+                f"Required tool(s) not found in PATH: {tools_str}\n"
+                "Please install pipenv and poetry before running this command."
+            )
+
         validate_path(requirements_path, "--requirements-path")
         validate_path(pipenv_path, "--pipenv-path")
         validate_path(poetry_path, "--poetry-path")
@@ -94,6 +107,14 @@ def check(
             exit_code = ExitCode.SUCCESS
         else:
             exit_code = ExitCode.CONFIG_ERROR
+
+    except ToolNotFoundError as e:
+        error_message = str(e)
+        prefix = "depharmony:"
+        for line in error_message.splitlines():
+            if line.strip():
+                print(f"{prefix} {line}", file=sys.stderr)
+        exit_code = ExitCode.RUNTIME_ERROR
 
     except ConfigError as e:
         error_message = str(e)
